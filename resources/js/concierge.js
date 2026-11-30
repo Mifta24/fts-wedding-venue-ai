@@ -1,3 +1,4 @@
+import { aiState } from './ai-state';
 import { formatMoney } from './money';
 import { canSpeakLocale, speak as sayAloud, stop as stopVoice, unlock as unlockVoice } from './voice';
 import { interpret as interpretNav, decisiveAction, earlyDelay, perform as performNav } from './voice-nav';
@@ -951,6 +952,7 @@ function initConcierge() {
         window.venueSound?.play('sent');
         scrollToBottom();
         setBusy(true);
+        aiState.set('chat', 'thinking', true);
         showcaseCaption(config.labels.thinking);
 
         try {
@@ -977,6 +979,7 @@ function initConcierge() {
             endCall({ quiet: true });
             showcaseCaption('');
         } finally {
+            aiState.set('chat', 'thinking', false);
             setBusy(false);
             scrollToBottom();
         }

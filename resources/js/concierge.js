@@ -952,7 +952,7 @@ function initConcierge() {
         window.venueSound?.play('sent');
         scrollToBottom();
         setBusy(true);
-        aiState.set('chat', 'thinking', true);
+        const endThinking = aiState.track('thinking');
         showcaseCaption(config.labels.thinking);
 
         try {
@@ -979,7 +979,7 @@ function initConcierge() {
             endCall({ quiet: true });
             showcaseCaption('');
         } finally {
-            aiState.set('chat', 'thinking', false);
+            endThinking();
             setBusy(false);
             scrollToBottom();
         }

@@ -256,7 +256,7 @@ class ConciergeChatTest extends TestCase
             ->push($this->completion('Here are the halls, with real prices.'))]);
         $token = $this->startConversation();
 
-        $this->postJson('/demo/concierge/message', ['client_token' => $token, 'message' => 'How much is the Garden Pavilion?'])
+        $this->postJson('/demo/concierge/message', ['client_token' => $token, 'message' => 'How much does a wedding here cost?'])
             ->assertOk()
             ->assertJsonPath('message.content', 'Here are the halls, with real prices.');
 
@@ -272,7 +272,7 @@ class ConciergeChatTest extends TestCase
             ->push($this->completion('Here is the gallery.'))]);
         $token = $this->startConversation();
 
-        $this->postJson('/demo/concierge/message', ['client_token' => $token, 'message' => 'Show me photos of the Garden Pavilion'])
+        $this->postJson('/demo/concierge/message', ['client_token' => $token, 'message' => 'Can I see some pictures?'])
             ->assertOk()
             ->assertJsonPath('message.content', 'Here is the gallery.')
             ->assertJsonPath('message.ui_payload.0.type', 'hall_detail');
@@ -283,7 +283,6 @@ class ConciergeChatTest extends TestCase
     public function test_a_named_hall_is_looked_up_even_when_the_model_skips_the_tool(): void
     {
         Http::fake(['llm.test/*' => Http::sequence()
-            ->push($this->completion('It is a lovely hall with space for everyone.'))
             ->push($this->completion('Here is the Garden Pavilion.'))]);
         $token = $this->startConversation();
 
@@ -292,6 +291,47 @@ class ConciergeChatTest extends TestCase
             ->assertJsonPath('message.content', 'Here is the Garden Pavilion.')
             ->assertJsonPath('message.ui_payload.0.type', 'hall_detail')
             ->assertJsonPath('message.ui_payload.0.hall.hall_slug', 'garden-pavilion');
+    }
+
+    public function test_a_named_halls_price_and_capacity_reach_the_model_before_it_answers(): void
+    {
+        $this->garden->update(['min_guests' => 150, 'max_guests' => 500, 'base_price' => 55000000]);
+        Http::fake(['llm.test/*' => Http::sequence()
+            ->push($this->completion('Garden Pavilion starts at Rp 55.000.000.'))]);
+        $token = $this->startConversation('id');
+
+        $this->postJson('/demo/concierge/message', ['client_token' => $token, 'message' => 'Berapa harga sewa Garden Pavilion?'])
+            ->assertOk()
+            ->assertJsonPath('message.content', 'Garden Pavilion starts at Rp 55.000.000.')
+            ->assertJsonPath('message.ui_payload.0.type', 'hall_detail');
+
+        Http::assertSentCount(1);
+        Http::assertSent(function (Request $request) {
+            $tool = collect($request['messages'])->firstWhere('role', 'tool');
+
+            return $tool !== null && str_contains($tool['content'], '"starting_price":55000000') && str_contains($tool['content'], '"max_guests":500');
+        });
+    }
+
+    public function test_the_prompt_lists_each_halls_guest_range(): void
+    {
+        $this->garden->update(['min_guests' => 150, 'max_guests' => 500]);
+        $this->fakeReply();
+        $token = $this->startConversation('id');
+
+        $this->postJson('/demo/concierge/message', ['client_token' => $token, 'message' => 'Untuk 600 tamu muat di mana?'])->assertOk();
+
+        $this->assertStringContainsString("Garden Pavilion (hall_slug: garden-pavilion, 150\u{2013}500 guests)", $this->systemPromptOfLastRequest());
+    }
+
+    public function test_asking_which_halls_exist_puts_them_on_screen(): void
+    {
+        $this->fakeReply('Ini daftar hall kami.');
+        $token = $this->startConversation('id');
+
+        $this->postJson('/demo/concierge/message', ['client_token' => $token, 'message' => 'Ada ruangan apa saja untuk resepsi?'])
+            ->assertOk()
+            ->assertJsonPath('message.ui_payload.0.type', 'hall_results');
     }
 
     public function test_the_reservation_draft_reaches_the_concierge_without_personal_data(): void

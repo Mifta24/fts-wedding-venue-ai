@@ -42,7 +42,7 @@ class ConciergeService
      * Asking what plans, halls or packages exist, or what the options are:
      * the cards go on screen at once, nothing to tap first.
      */
-    private const PLAN_LIST_PATTERN = '/\bwhat\s+(?:kinds?\s+of\s+|types?\s+of\s+)?(?:photo\s+)?(?:wedding\s+)?(?:plans?|packages?|halls?)\b|\b(?:which|list)\s+(?:of\s+)?(?:the\s+)?(?:photo\s+)?(?:wedding\s+)?(?:plans?|packages?|halls?)\b|\b(?:plans?|packages?|halls?)\s+do\s+you\s+(?:have|offer)|\b(?:show|see|view)\b.{0,24}\b(?:plans?|packages?|halls?)\b|paket\s+apa|ada\s+paket|daftar\s+paket|jenis\s+paket|どんなプラン|プランの?(?:一覧|種類)|プランを(?:見|教)|ホールを見/iu';
+    private const PLAN_LIST_PATTERN = '/\bwhat\s+(?:kinds?\s+of\s+|types?\s+of\s+)?(?:photo\s+)?(?:wedding\s+)?(?:plans?|packages?|halls?)\b|\b(?:which|list)\s+(?:of\s+)?(?:the\s+)?(?:photo\s+)?(?:wedding\s+)?(?:plans?|packages?|halls?)\b|\b(?:plans?|packages?|halls?)\s+do\s+you\s+(?:have|offer)|\b(?:show|see|view)\b.{0,24}\b(?:plans?|packages?|halls?)\b|paket\s+apa|ada\s+paket|daftar\s+paket|jenis\s+paket|\b(?:ruangan|ruang|hall|gedung|aula)\s+(?:apa|mana)\b|daftar\s+(?:hall|ruangan|gedung)|どんな(?:ホール|会場)|ホールの?(?:一覧|種類)|どんなプラン|プランの?(?:一覧|種類)|プランを(?:見|教)|ホールを見/iu';
 
     /**
      * Asking to SEE photos (not asking about a photo wedding or a dress): the venues go on screen as photo cards.
@@ -169,8 +169,14 @@ class ConciergeService
     {
         $message = $this->lastClientMessage($conversation);
 
-        if ($message === '' || $this->mentionedHallSlug($venue, $message) !== null) {
+        if ($message === '') {
             return null;
+        }
+
+        // A hall named by the couple ("how much is the Garden Pavilion?") is looked up before the
+        // model answers, so its price and capacity come from the hall itself, not a guess.
+        if (($mentioned = $this->mentionedHallSlug($venue, $message)) !== null) {
+            return ['name' => 'get_hall_detail', 'input' => ['hall_slug' => $mentioned], 'always' => false];
         }
 
         $today = CarbonImmutable::now($venue->timezone ?: 'UTC')->startOfDay();
@@ -347,7 +353,7 @@ class ConciergeService
             $message = $this->chatCompletion($messages, $definitions, $deadline);
         }
 
-        if (empty($message['tool_calls'])) {
+        if (! $preempted && empty($message['tool_calls'])) {
             $mentioned = $this->mentionedHallSlug($venue, $this->lastClientMessage($conversation));
 
             // A small local model sometimes answers a hall question from memory and invents facts:
@@ -512,8 +518,11 @@ class ConciergeService
             ? "Events from Monday to Thursday get {$weekday}% off the hall rate. The tools already apply this — never work a discount out yourself."
             : 'There is no weekday discount at this venue.';
 
-        $hallDirectory = $venue->halls()->where('is_active', true)->orderBy('name')->get(['name', 'slug'])
-            ->map(fn ($hall) => "{$hall->name} (hall_slug: {$hall->slug})")
+        // The guest range rides along so "which hall takes 600 guests?" is never answered from memory.
+        $hallDirectory = $venue->halls()->where('is_active', true)->orderBy('name')->get(['name', 'slug', 'min_guests', 'max_guests'])
+            ->map(fn ($hall) => $hall->max_guests
+                ? "{$hall->name} (hall_slug: {$hall->slug}, {$hall->min_guests}\u{2013}{$hall->max_guests} guests)"
+                : "{$hall->name} (hall_slug: {$hall->slug})")
             ->implode('; ');
 
         if (! $venue->showsPrices()) {
@@ -536,7 +545,7 @@ class ConciergeService
 
         {$this->planCatalogNote($venue)}
         A hall is rented per event date: the price is a per-event rental rate for the standard event window ({$this->eventWindow($venue)}), and a few halls sell extra hours. The venue asks for a {$venue->deposit_percent}% down payment to secure a date once the team confirms it. {$discount}
-        The halls of this venue (names and slugs only, for calling get_hall_detail directly — never a source of price or availability): {$hallDirectory}.
+        The halls of this venue (names, slugs and guest ranges, for calling get_hall_detail directly — never a source of price or availability): {$hallDirectory}.
         Currency for all prices: {$currencyName} (the tools already return amounts in it; never convert or restate prices in another currency). Today's date: {$today}.
 
         {$this->buildUiContext($conversation)}
